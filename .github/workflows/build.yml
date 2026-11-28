@@ -121,15 +121,45 @@ jobs:
           cp out/arch/arm64/boot/dtb AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
 
-          sed -i 's/kernel\.string=.*/kernel.string=SM6115-4.19 (${{ matrix.device }})/' AnyKernel3/anykernel.sh
-          sed -i 's/do\.devicecheck=.*/do.devicecheck=0/' AnyKernel3/anykernel.sh
-          sed -i 's/device\.name1=.*/device.name1=lime/' AnyKernel3/anykernel.sh
-          sed -i 's/device\.name2=.*/device.name2=citrus/' AnyKernel3/anykernel.sh
-          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' AnyKernel3/anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/' AnyKernel3/anykernel.sh
+          cat << 'EOF' > AnyKernel3/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          ### AnyKernel setup
+          properties() { '
+          kernel.string=Aether-4.19 (__DEVICE__)
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=lime
+          device.name2=citrus
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; } # end properties
+
+          ### AnyKernel install
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          } # end attributes
+
+          BLOCK=/dev/block/bootdevice/by-name/boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+          sed -i 's/__DEVICE__/${{ matrix.device }}/' AnyKernel3/anykernel.sh
 
           SHORT_SHA="${GITHUB_SHA::7}"
-          ZIP_NAME="SM6115-4.19-${{ matrix.device }}-${SHORT_SHA}.zip"
+          ZIP_NAME="Aether-4.19-${{ matrix.device }}-${SHORT_SHA}.zip"
           (cd AnyKernel3 && zip -r9 "../artifacts/${ZIP_NAME}" . -x ".git*" "README.md" "*placeholder")
           ls -lh artifacts/
 
