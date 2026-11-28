@@ -1,0 +1,141 @@
+name: Build SM6115 Kernel
+
+on:
+  push:
+    branches:
+      - oplus-4.19
+  pull_request:
+    branches:
+      - oplus-4.19
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "Target Xiaomi SM6115 device"
+        required: true
+        default: "lime"
+        type: choice
+        options:
+          - lime
+          - citrus
+          - both
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.device || 'lime' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.device }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.device == 'both' && '["lime","citrus"]' || format('["{0}"]', inputs.device || 'lime')) }}
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git kmod \
+            libelf-dev libssl-dev libyaml-dev python-is-python3 python3 \
+            zip unzip cpio lz4 zstd
+
+      - name: Restore Clang toolchain cache
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/clang
+          key: zyc-clang-14.0.6-20261022
+
+      - name: Download ZyC Clang 14.0.6
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/clang"
+          curl -fsSL -o "${{ runner.temp }}/clang.tar.gz" \
+            "https://github.com/ZyCromerZ/Clang/releases/download/14.0.6-20261022-release/Clang-14.0.6-20261022.tar.gz"
+          tar -xzf "${{ runner.temp }}/clang.tar.gz" -C "${{ runner.temp }}/clang"
+          rm -f "${{ runner.temp }}/clang.tar.gz"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.device }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.device }}-
+
+      - name: Build kernel (${{ matrix.device }})
+        run: |
+          CLANG_DIR="${{ runner.temp }}/clang"
+          if [ ! -x "$CLANG_DIR/bin/clang" ]; then
+            CLANG_BIN="$(find "$CLANG_DIR" -maxdepth 3 -type f -name clang -print -quit)"
+            CLANG_DIR="$(dirname "$(dirname "$CLANG_BIN")")"
+          fi
+          export PATH="$CLANG_DIR/bin:$PATH"
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          export CCACHE_MAXSIZE=4G
+          export KBUILD_BUILD_USER=JustaThinker
+          export KBUILD_BUILD_HOST=github-actions
+
+          clang --version
+          ld.lld --version
+
+          MAKE_ARGS=(
+            -j"$(nproc)"
+            O=out
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            PYTHON=python3
+            CC="ccache clang"
+            HOSTCC=clang
+            HOSTCXX=clang++
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            READELF=llvm-readelf
+            STRIP=llvm-strip
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+          )
+
+          make "${MAKE_ARGS[@]}" "vendor/bengal-perf_defconfig" "vendor/xiaomi/${{ matrix.device }}.config"
+          make "${MAKE_ARGS[@]}" Image.gz dtb dtbo.img
+          ccache -s
+
+      - name: Package AnyKernel3
+        run: |
+          mkdir -p artifacts
+          cp out/arch/arm64/boot/Image.gz artifacts/
+          cp out/arch/arm64/boot/dtb artifacts/
+          cp out/arch/arm64/boot/dtbo.img artifacts/
+
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp out/arch/arm64/boot/Image.gz AnyKernel3/
+          cp out/arch/arm64/boot/dtb AnyKernel3/
+          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+
+          sed -i 's/kernel\.string=.*/kernel.string=SM6115-4.19 (${{ matrix.device }})/' AnyKernel3/anykernel.sh
+          sed -i 's/do\.devicecheck=.*/do.devicecheck=0/' AnyKernel3/anykernel.sh
+          sed -i 's/device\.name1=.*/device.name1=lime/' AnyKernel3/anykernel.sh
+          sed -i 's/device\.name2=.*/device.name2=citrus/' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' AnyKernel3/anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/' AnyKernel3/anykernel.sh
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          ZIP_NAME="SM6115-4.19-${{ matrix.device }}-${SHORT_SHA}.zip"
+          (cd AnyKernel3 && zip -r9 "../artifacts/${ZIP_NAME}" . -x ".git*" "README.md" "*placeholder")
+          ls -lh artifacts/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.device }}-${{ github.sha }}
+          path: artifacts/
+          retention-days: 14
