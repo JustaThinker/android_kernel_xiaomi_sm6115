@@ -127,7 +127,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Aether-4.19 (__DEVICE__)
+          kernel.string=Kryvanta-solvo (4.19-__DEVICE__)
           do.devicecheck=0
           do.modules=0
           do.systemless=1
@@ -159,7 +159,7 @@ jobs:
           sed -i 's/__DEVICE__/${{ matrix.device }}/' AnyKernel3/anykernel.sh
 
           SHORT_SHA="${GITHUB_SHA::7}"
-          ZIP_NAME="Aether-4.19-${{ matrix.device }}-${SHORT_SHA}.zip"
+          ZIP_NAME="Kryvanta-solvo-4.19-${{ matrix.device }}-${SHORT_SHA}.zip"
           (cd AnyKernel3 && zip -r9 "../artifacts/${ZIP_NAME}" . -x ".git*" "README.md" "*placeholder")
           ls -lh artifacts/
 
