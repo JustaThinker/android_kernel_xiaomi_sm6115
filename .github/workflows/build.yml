@@ -3,10 +3,10 @@ name: Build SM6115 Kernel
 on:
   push:
     branches:
-      - oplus-4.19
+      - android16
   pull_request:
     branches:
-      - oplus-4.19
+      - android16
   workflow_dispatch:
     inputs:
       device:
